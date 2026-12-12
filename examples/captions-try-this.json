@@ -1,0 +1,69 @@
+{
+ "run_id": "sample-captions-20261213",
+ "length": "medium",
+ "voice": "openai",
+ "openai_voice": "onyx",
+ "energy": 0.8,
+ "scenes": [
+  {
+   "kind": "hook",
+   "tag": "TRY THIS",
+   "title": "Stop writing captions",
+   "highlight": "from scratch",
+   "vo": "Stop writing your Instagram captions from scratch! This one prompt gives you three captions in ten seconds, and they actually sound like you.",
+   "broll": "woman typing on phone in cafe"
+  },
+  {
+   "kind": "compare",
+   "labels": [
+    "Your caption",
+    "After this prompt"
+   ],
+   "a": "New stock available. DM for price.",
+   "b": "Sold out in 2 days last time. The red ones are back. Want one before Sunday?",
+   "vo": "Be honest. Most small business captions look like the first one. Nobody stops scrolling for that. The second one makes people feel something, and it asks a question.",
+   "broll": "boutique clothing rack shop"
+  },
+  {
+   "kind": "step",
+   "num": 1,
+   "title": "Tell it who you are",
+   "try": "I run a handmade candle shop in Pune. Friendly, a little funny.",
+   "vo": "Step one. Tell the AI who you are. Your business, your city, and how you talk. Friendly? Funny? Premium?",
+   "broll": "handmade candle making"
+  },
+  {
+   "kind": "step",
+   "num": 2,
+   "title": "Give it the real facts",
+   "try": "New lavender candle, ₹499, 40-hour burn, ships in 2 days.",
+   "vo": "Step two. Give it the real facts. The product, the price, and the one detail your customers actually care about.",
+   "broll": "lavender candle burning"
+  },
+  {
+   "kind": "chat",
+   "app": "ChatGPT",
+   "title": "Step 3: ask for 3 options",
+   "prompt": "Write 3 short Instagram captions for my new lavender candle (₹499, 40-hour burn). Friendly, a little funny. End each one with a question.",
+   "answer": "1. Your evening just got 40 hours longer. Lavender candle, ₹499. Who's lighting it first?\n2. Bad day? This smells like a good one. Ships in 2 days. Want one?\n3. Not a spa. Just your room now. Which corner would you put it in?",
+   "vo": "Step three. Ask for three short options that end with a question. Now watch this. Three captions, ready to post.",
+   "hold": 2.5,
+   "broll": "cozy room candle light"
+  },
+  {
+   "kind": "step",
+   "num": 4,
+   "title": "Pick one. Make it yours.",
+   "try": "Change a word or two. Always double-check the price.",
+   "vo": "Then pick your favourite, and change a word or two so it sounds like you. And always double check the price before you post.",
+   "broll": "woman smiling looking at phone"
+  },
+  {
+   "kind": "cta",
+   "title": "Save this for your next post",
+   "question": "Which caption would you post: 1, 2 or 3?",
+   "vo": "Save this for your next post, send it to a friend who sells online, and tell me in the comments. Which caption would you pick? One, two, or three?",
+   "broll": "phone scrolling social media"
+  }
+ ]
+}

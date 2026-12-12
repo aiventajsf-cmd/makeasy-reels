@@ -24,6 +24,10 @@ Spec (JSON):
      "vo": "...", "broll": "phone scrolling social media"}
   ]
 }
+Length: "length": "short" (35-40 s, default), "medium" (55-65 s) or "long" (75-90 s); or "length_s": [min, max] (max 90).
+Scene kinds: hook · item (#n + website "shot") · step (STEP n + "try" box) · compare ("labels": [a, b], "a", "b";
+  myth vs fact / before vs after, second card lands mid-scene) · chat (animated AI chat: "app", "prompt", "answer",
+  optional "title"; add "hold": 1-4 s so the answer finishes) · cta.
 Env: OPENAI_API_KEY (OpenAI tts-1-hd voice, about 2 US cents per Reel; Chatterbox is the fallback),
 PIXABAY_API_KEY or PEXELS_API_KEY (stock video; without one brand-colour backgrounds are used), MOCK=1 (offline test).
 Output: 1080x1920, 30 fps, H.264 high, yuv420p, AAC 48 kHz stereo, faststart, ≤ 4.5 Mbps (Instagram Reel spec).
@@ -48,7 +52,9 @@ CINE_GRADE = ("colorbalance=rs=-0.05:gs=0.0:bs=0.07:rm=0.02:bm=-0.02:rh=0.07:gh=
               "eq=contrast=1.14:saturation=1.08:brightness=-0.035:gamma=0.96,"
               "curves=all='0/0.03 0.25/0.21 0.5/0.5 0.75/0.79 1/0.97',"
               "vignette=angle=PI/4.6:mode=forward,unsharp=5:5:0.55:5:5:0.0,noise=alls=4:allf=t")
-TARGET_MIN, TARGET_MAX = 35, 40   # Reel length target: about 40 s (about 110-125 words of voiceover over 4-6 scenes)
+TARGET_MIN, TARGET_MAX = 35, 40   # default Reel length: about 40 s (about 110-125 words of voiceover over 4-6 scenes)
+LENGTHS = {"short": (35, 40), "medium": (55, 65), "long": (75, 90)}   # spec "length"; hard cap 90 s
+WPS = 3.3                                                       # spoken words per second at speed 1.06
 CAP_Y = 1395                      # caption centre (kept above Instagram's bottom UI zone)
 
 
@@ -447,8 +453,80 @@ def shade(strength):
     return Image.fromarray(a, "RGBA")
 
 
+# ───────────────────────── animated AI chat (looks like a screen recording) ─────────────────────────
+CHAT_W, CHAT_Y = 900, 380
+
+
+def _bubble(d, x, y, lines, f, fill, color, w=None):
+    lh = int(f.size * 1.3)
+    bw = w or int(max([f.getlength(l) for l in lines] + [40])) + 64
+    bh = max(1, len(lines)) * lh + 40
+    d.rounded_rectangle([x, y, x + bw, y + bh], 34, fill=fill)
+    for i, l in enumerate(lines):
+        d.text((x + 32, y + 18 + i * lh), l, font=f, fill=color)
+    return bw, bh
+
+
+def chat_panel(sc, local, dur):
+    """Phone-style AI chat: the prompt types out, a 'thinking' pause, then the answer appears word by word."""
+    prompt, answer = sc.get("prompt", ""), sc.get("answer", "")
+    app = sc.get("app", "AI chat")
+    t_type = min(2.6, 0.32 * dur)
+    t0, t1 = 0.25, 0.25 + t_type
+    t2 = t1 + 0.6
+    t3 = max(t2 + 0.5, 0.88 * dur)
+    nc = int(len(prompt) * min(1, max(0, (local - t0) / max(0.1, t1 - t0))))
+    aw = answer.replace("\n", " \n ").split(" ")
+    aw = [x for x in aw if x != ""]
+    na = 0 if local < t2 else int(len(aw) * min(1, (local - t2) / max(0.1, t3 - t2)))
+    key = (nc, na, local >= t1, int(local * 3) % 3 if t1 <= local < t2 else -1)
+    return key, lambda: _draw_chat(app, prompt[:nc], " ".join(aw[:na]).replace(" \n ", "\n"), key[2], key[3])
+
+
+def _draw_chat(app, ptxt, atxt, sent, dots):
+    w, h = CHAT_W, 860
+    m = 40
+    img = Image.new("RGBA", (w + 2 * m, h + 2 * m), (0, 0, 0, 0))
+    sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([m, m + 16, m + w, m + h + 16], 54, fill=(0, 0, 0, 170))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(22)))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([m, m, m + w, m + h], 54, fill=(247, 247, 245, 255))
+    # conversation on a tall canvas; the newest part is shown, like a chat that scrolls
+    top, bottom = m + 112, m + h - 150
+    conv = Image.new("RGBA", (w, 3000), (247, 247, 245, 255)); cd = ImageDraw.Draw(conv)
+    f = font("SemiBold", 38)
+    y = 30
+    if sent and ptxt:
+        lines = wrap(ptxt, f, w - 230)
+        bw = int(max(f.getlength(l) for l in lines)) + 64
+        _, bh = _bubble(cd, w - 36 - bw, y, lines, f, (37, 211, 102, 255), INK, bw)
+        y += bh + 28
+        if atxt:
+            al = [l for para in atxt.split("\n") for l in (wrap(para, f, w - 200) or [""])]
+            _, bh = _bubble(cd, 36, y, al, f, (255, 255, 255, 255), INK); y += bh + 20
+        elif dots >= 0:
+            _, bh = _bubble(cd, 36, y, ["." * (dots + 1)], font("Black", 44), (255, 255, 255, 255), (120, 126, 130)); y += bh + 20
+    view = bottom - top
+    off = max(0, y - view)
+    img.paste(conv.crop((0, off, w, off + view)), (m, top))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([m, m, m + w, m + 110], 54, fill=(236, 238, 240, 255)); d.rectangle([m, m + 60, m + w, m + 110], fill=(236, 238, 240, 255))
+    d.ellipse([m + 36, m + 30, m + 86, m + 80], fill=MINT + (255,))
+    d.text((m + 106, m + 34), app, font=font("ExtraBold", 38), fill=INK)
+    d.rectangle([m, bottom, m + w, m + h - 54], fill=(247, 247, 245, 255))
+    d.rounded_rectangle([m + 30, m + h - 130, m + w - 30, m + h - 40], 45, fill=(255, 255, 255, 255), outline=(215, 218, 220), width=3)
+    if not sent:
+        fi = font("SemiBold", 36)
+        tl = wrap(ptxt + "|", fi, w - 140)
+        d.text((m + 70, m + h - 108), tl[-1] if tl else "|", font=fi, fill=INK)
+    else:
+        d.text((m + 70, m + h - 108), "Message", font=font("SemiBold", 36), fill=(160, 166, 170))
+    return img
+
+
 # ───────────────────────── scene layout ─────────────────────────
-def scene_elements(sc, card):
+def scene_elements(sc, card, dur=4.0):
     """[(img, x, y, appear_t, anim)] – x,y = top-left px."""
     els, k = [], sc["kind"]
 
@@ -472,6 +550,31 @@ def scene_elements(sc, card):
             size -= 4
         im, _ = text_block(sc["title"], size, "Black", WHITE, max_w=940)
         els.append((im, *centred(im, 352), 0.08, "slide"))
+    elif k == "step":   # numbered step + an optional "try this" box (prompt, setting, example)
+        badge, _ = text_block(f"STEP {sc.get('num', 1)}", 46, "Black", INK, bg=MINT + (255,), pad=(26, 10), radius=22, shadow=False)
+        els.append((badge, *centred(badge, 300), 0.0, "pop"))
+        im, _ = text_block(sc["title"], 92, "Black", WHITE, max_w=940)
+        els.append((im, *centred(im, 400), 0.08, "slide"))
+        if sc.get("try"):
+            box, _ = text_block(sc["try"], 50, "SemiBold", WHITE, max_w=900, bg=(14, 18, 20, 235), pad=(44, 34),
+                                radius=34, shadow=False, align="left")
+            els.append((box, *centred(box, 400 + im.height + 10), 0.45, "slide"))
+    elif k == "compare":   # myth vs fact / before vs after: the second card lands at ~45 % of the scene
+        la, lb = sc.get("labels") or ["BEFORE", "AFTER"]
+        tag_a, _ = text_block(la.upper(), 44, "Black", WHITE, bg=(230, 70, 70, 255), pad=(26, 10), radius=22, shadow=False)
+        card_a, _ = text_block(sc.get("a", ""), 58, "ExtraBold", INK, max_w=900, bg=(250, 250, 247, 245), pad=(44, 34), radius=34, shadow=False)
+        tag_b, _ = text_block(lb.upper(), 44, "Black", INK, bg=(46, 204, 113, 255), pad=(26, 10), radius=22, shadow=False)
+        card_b, _ = text_block(sc.get("b", ""), 58, "ExtraBold", WHITE, max_w=900, bg=(8, 34, 31, 245), pad=(44, 34), radius=34, shadow=False)
+        y = 300
+        els.append((tag_a, *centred(tag_a, y), 0.0, "pop")); y += tag_a.height - 40
+        els.append((card_a, *centred(card_a, y), 0.12, "slide")); y += card_a.height - 30
+        t2 = max(0.6, 0.45 * dur)
+        els.append((tag_b, *centred(tag_b, y), t2, "pop")); y += tag_b.height - 40
+        els.append((card_b, *centred(card_b, y), t2 + 0.12, "slide"))
+    elif k == "chat":   # drawn per frame (typing animation) in main(); only the optional title is static
+        if sc.get("title"):
+            im, _ = text_block(sc["title"], 64, "Black", WHITE, max_w=940)
+            els.append((im, *centred(im, 230), 0.0, "pop"))
     else:  # cta
         im, _ = text_block(sc["title"], 104, "Black", WHITE, max_w=940)
         els.append((im, *centred(im, 520), 0.0, "pop"))
@@ -513,12 +616,17 @@ def main(spec_path, out_path):
     log(f"voice engine: {engine}" + (f" ({oa_voice})" if engine == "openai" else ""))
     # length target about 40 s: ~3.3 spoken words/s at speed 1.06 plus ~0.3 s padding per scene.
     # If the script would run past 40 s, speak a little faster (OpenAI voice, max 1.2x) instead of cutting words.
+    tmin, tmax = LENGTHS.get(str(spec.get("length", "")).lower(), (TARGET_MIN, TARGET_MAX))
+    if isinstance(spec.get("length_s"), list) and len(spec["length_s"]) == 2:
+        tmin, tmax = float(spec["length_s"][0]), float(spec["length_s"][1])
+    tmax = min(90.0, tmax); tmin = min(tmin, tmax)
     words = sum(len(sc["vo"].split()) for sc in scenes)
-    est = words / 3.3 + 0.3 * len(scenes)
-    speed = 1.06 if est <= TARGET_MAX else round(min(1.2, 1.06 * (est - 0.3 * len(scenes)) / (TARGET_MAX - 0.3 * len(scenes))), 3)
-    log(f"script: {words} words, ~{est:.0f}s estimated (target {TARGET_MIN}-{TARGET_MAX}s), voice speed {speed}")
-    if est < TARGET_MIN:
-        log(f"warning: script is short for a {TARGET_MIN}-{TARGET_MAX}s Reel; aim for about 110-125 words")
+    est = words / WPS + 0.3 * len(scenes) + sum(float(sc.get("hold", 0)) for sc in scenes)
+    pad = 0.3 * len(scenes) + sum(float(sc.get("hold", 0)) for sc in scenes)
+    speed = 1.06 if est <= tmax else round(min(1.2, 1.06 * (est - pad) / max(1.0, tmax - pad)), 3)
+    log(f"script: {words} words, ~{est:.0f}s estimated (target {tmin:.0f}-{tmax:.0f}s), voice speed {speed}")
+    if est < tmin:
+        log(f"warning: script is short for a {tmin:.0f}-{tmax:.0f}s Reel; aim for about {int((tmin - pad) * WPS)}-{int((tmax - pad) * WPS)} words")
     tmp = tempfile.mkdtemp(prefix="reel_")
 
     # 1 · voice + word timing → timeline
@@ -526,8 +634,9 @@ def main(spec_path, out_path):
     for sc in scenes:
         audio = tts(sc["vo"], ref, energy, engine, oa_voice, speed)
         words = word_times(audio, sc["vo"], tmp)
-        dur = LEAD + len(audio) / SR + TAIL
-        track += [np.zeros(int(LEAD * SR), np.float32), audio, np.zeros(int(TAIL * SR), np.float32)]
+        hold = max(0.0, min(4.0, float(sc.get("hold", 0))))
+        dur = LEAD + len(audio) / SR + TAIL + hold
+        track += [np.zeros(int(LEAD * SR), np.float32), audio, np.zeros(int((TAIL + hold) * SR), np.float32)]
         timeline.append({"start": t, "dur": dur, "words": [(w, t + LEAD + s, t + LEAD + e) for w, s, e in words]})
         t += dur
         log(f"voice scene {len(timeline)}: {dur:.1f}s")
@@ -577,7 +686,7 @@ def main(spec_path, out_path):
             except Exception as e:  # noqa
                 log("screenshot failed:", sc["shot"], e)
         cards.append(c)
-    els = [scene_elements(sc, c) for sc, c in zip(scenes, cards)]
+    els = [scene_elements(sc, c, tl["dur"]) for sc, c, tl in zip(scenes, cards, timeline)]
     shades = {False: shade(40), True: shade(95)}
     caps = []
     for tl in timeline:
@@ -585,7 +694,7 @@ def main(spec_path, out_path):
             for k, (w, s, e) in enumerate(ch):
                 nxt = ch[k + 1][1] if k + 1 < len(ch) else e + 0.1
                 caps.append((s, nxt, tuple(x[0] for x in ch), k))
-    cap_cache = {}
+    cap_cache, chat_cache = {}, {}
     logo = None
     lp = os.path.join(HERE, "assets", "logo-dark.png")
     if os.path.exists(lp):
@@ -628,11 +737,20 @@ def main(spec_path, out_path):
         local = tt - timeline[si]["start"]
         card = cards[si]
         frame = Image.frombuffer("RGB", (W, H), raw, "raw", "RGB", 0, 1).convert("RGBA")
-        frame.alpha_composite(shades[card is not None])
+        is_chat = scenes[si].get("kind") == "chat"
+        frame.alpha_composite(shades[card is not None or is_chat or scenes[si].get("kind") in ("compare", "step")])
         for img, x, y, appear, kind in els[si]:
             if local >= appear:
                 a, dy, s = anim(kind, local - appear)
                 blit(frame, img, x, y, a, s, dy)
+        if is_chat:
+            ck, draw = chat_panel(scenes[si], local, timeline[si]["dur"])
+            ck = (si,) + ck
+            if ck not in chat_cache:
+                chat_cache.clear(); chat_cache[ck] = draw()
+            p = min(1.0, max(0.0, local / 0.35)); e = 1 - (1 - p) ** 3
+            ci = chat_cache[ck]
+            blit(frame, ci, (W - ci.width) // 2, CHAT_Y - 40 + int((1 - e) * 400), a=min(1, p * 2))
         if card:   # phone mockup slides up, then the page scrolls like a screen recording
             p = min(1.0, max(0.0, (local - 0.15) / 0.4)); e = 1 - (1 - p) ** 3
             fr = card["frame"]; fx0 = (W - fr.width) // 2; fy0 = 585 - card["m"] + int((1 - e) * 500)
