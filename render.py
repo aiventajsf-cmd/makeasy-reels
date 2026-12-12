@@ -10,7 +10,10 @@ Spec (JSON):
   "run_id": "spark-20261106-1930",
   "voice_ref": "assets/voice_ref.wav",   # male reference voice Chatterbox copies (made once, see workflow)
   "energy": 0.75,                         # Chatterbox exaggeration 0.25–1.0 (higher = more energetic)
-  "music": "",                            # repo path or https URL of a royalty-free MP3; "" = none
+  "music": "",                            # repo path or https URL of a royalty-free MP3; omitted = default bed
+                                          # (assets/music/makeasy-bed.mp3), "none" = no music
+  "voice": "openai",                      # "openai" (needs OPENAI_API_KEY) or "chatterbox"; default openai when the key is set
+  "openai_voice": "onyx",                 # OpenAI voice: onyx, ash, echo, alloy, nova, coral, sage, shimmer, fable
   "scenes": [
     {"kind": "hook", "tag": "AI NEWS · THIS WEEK", "title": "3 AI updates", "highlight": "you can use today",
      "vo": "Three AI updates from this week that you can actually use. Number three is wild!",
@@ -21,7 +24,8 @@ Spec (JSON):
      "vo": "...", "broll": "phone scrolling social media"}
   ]
 }
-Env: PIXABAY_API_KEY or PEXELS_API_KEY (stock video; without one brand-colour backgrounds are used), MOCK=1 (offline test).
+Env: OPENAI_API_KEY (OpenAI tts-1-hd voice, about 2 US cents per Reel; Chatterbox is the fallback),
+PIXABAY_API_KEY or PEXELS_API_KEY (stock video; without one brand-colour backgrounds are used), MOCK=1 (offline test).
 Output: 1080x1920, 30 fps, H.264 high, yuv420p, AAC 48 kHz stereo, faststart, ≤ 4.5 Mbps (Instagram Reel spec).
 """
 import json, math, os, re, shutil, subprocess, sys, tempfile, wave
@@ -68,12 +72,43 @@ def write_wav(path, audio, sr=SR):
 _tts, _asr = None, None
 
 
-def tts(text, ref, energy):
-    global _tts
+DEFAULT_MUSIC = "assets/music/makeasy-bed.mp3"
+OPENAI_MODEL = os.environ.get("OPENAI_TTS_MODEL", "tts-1-hd")
+_voice_used = None
+
+
+def openai_tts(text, voice, speed=1.06):
+    """OpenAI text-to-speech; returns mono float32 at SR (24 kHz raw PCM from the API)."""
+    import requests
+    last = None
+    for attempt in range(3):
+        try:
+            r = requests.post("https://api.openai.com/v1/audio/speech",
+                              headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
+                              json={"model": OPENAI_MODEL, "voice": voice, "input": text,
+                                    "response_format": "pcm", "speed": speed}, timeout=120)
+            r.raise_for_status()
+            return np.frombuffer(r.content, dtype="<i2").astype(np.float32) / 32768.0
+        except Exception as e:  # noqa
+            last = e
+            log("openai tts retry", attempt, str(e)[:200])
+    raise RuntimeError(f"OpenAI TTS failed: {last}")
+
+
+def tts(text, ref, energy, engine="chatterbox", voice="onyx"):
+    global _tts, _voice_used
     if MOCK:
         dur = max(1.2, len(text.split()) / 2.9)
         t = np.linspace(0, dur, int(SR * dur), endpoint=False)
         return (0.05 * np.sin(2 * np.pi * 180 * t)).astype(np.float32)
+    if engine == "openai" and os.environ.get("OPENAI_API_KEY"):
+        try:
+            audio = openai_tts(text, voice)
+            _voice_used = f"openai:{OPENAI_MODEL}:{voice}"
+            return _trim_norm(audio)
+        except Exception as e:  # noqa
+            log("OpenAI voice failed, falling back to Chatterbox:", str(e)[:200])
+    _voice_used = "chatterbox"
     if _tts is None:
         import torch
         torch.set_num_threads(os.cpu_count() or 4)
@@ -87,6 +122,10 @@ def tts(text, ref, energy):
     if _tts.sr != SR:
         import librosa
         audio = librosa.resample(audio, orig_sr=_tts.sr, target_sr=SR)
+    return _trim_norm(audio)
+
+
+def _trim_norm(audio):
     # trim leading/trailing silence
     nz = np.where(np.abs(audio) > 0.01)[0]
     if len(nz):
@@ -467,12 +506,15 @@ def main(spec_path, out_path):
     scenes = spec["scenes"]
     ref = os.path.join(HERE, spec.get("voice_ref") or "assets/voice_ref.wav")
     energy = float(spec.get("energy", 0.75))
+    engine = (spec.get("voice") or ("openai" if os.environ.get("OPENAI_API_KEY") else "chatterbox")).lower()
+    oa_voice = spec.get("openai_voice") or "onyx"
+    log(f"voice engine: {engine}" + (f" ({oa_voice})" if engine == "openai" else ""))
     tmp = tempfile.mkdtemp(prefix="reel_")
 
     # 1 · voice + word timing → timeline
     t, track, timeline = 0.0, [], []
     for sc in scenes:
-        audio = tts(sc["vo"], ref, energy)
+        audio = tts(sc["vo"], ref, energy, engine, oa_voice)
         words = word_times(audio, sc["vo"], tmp)
         dur = LEAD + len(audio) / SR + TAIL
         track += [np.zeros(int(LEAD * SR), np.float32), audio, np.zeros(int(TAIL * SR), np.float32)]
@@ -539,7 +581,10 @@ def main(spec_path, out_path):
     if os.path.exists(lp):
         logo = Image.open(lp).convert("RGBA"); logo.thumbnail((260, 66))
 
-    music = spec.get("music") or ""
+    music = spec.get("music")
+    music = DEFAULT_MUSIC if music is None or music == "" else music
+    if str(music).lower() in ("none", "off", "false"):
+        music = ""
     if music.startswith("http"):
         music = download(music, os.path.join(tmp, "music.mp3"))
     elif music:
@@ -553,7 +598,7 @@ def main(spec_path, out_path):
                "-r", str(FPS), "-i", "-", "-i", os.path.join(tmp, "voice.wav")]
     if music:
         enc_cmd += ["-stream_loop", "-1", "-i", music]
-        af = (f"[1:a]aresample=48000[v];[2:a]aresample=48000,volume=0.12,afade=t=out:st={max(0, total-1.2):.2f}:d=1.2[m];"
+        af = (f"[1:a]aresample=48000[v];[2:a]aresample=48000,volume=0.16,afade=t=out:st={max(0, total-1.2):.2f}:d=1.2[m];"
               "[v][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]")
     else:
         af = "[1:a]aresample=48000[a]"
@@ -609,7 +654,7 @@ def main(spec_path, out_path):
     if enc.returncode != 0:
         raise RuntimeError("encoder failed")
     info = {"duration": round(total, 2), "frames": nframes, "credits": sorted(set(credits)),
-            "size_mb": round(os.path.getsize(out_path) / 1e6, 2), "voice": "chatterbox", "energy": energy}
+            "size_mb": round(os.path.getsize(out_path) / 1e6, 2), "voice": _voice_used or "chatterbox", "music": os.path.basename(music) if music else "", "energy": energy}
     json.dump(info, open(out_path + ".json", "w"))
     log("done", info)
     shutil.rmtree(tmp, ignore_errors=True)
