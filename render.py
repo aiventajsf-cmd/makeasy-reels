@@ -14,7 +14,7 @@ Spec (JSON):
                                           # (assets/music/makeasy-bed.mp3), "none" = no music
   "voice": "openai",                      # "openai" (needs OPENAI_API_KEY) or "chatterbox"; default openai when the key is set
   "openai_voice": "onyx",                 # OpenAI voice: onyx, ash, echo, alloy, nova, coral, sage, shimmer, fable
-  "scenes": [
+  "scenes": [                             # aim for 20-30 s: 4-5 scenes, about 60-85 words of "vo" in total
     {"kind": "hook", "tag": "AI NEWS · THIS WEEK", "title": "3 AI updates", "highlight": "you can use today",
      "vo": "Three AI updates from this week that you can actually use. Number three is wild!",
      "broll": "futuristic technology city night"},
@@ -48,6 +48,7 @@ CINE_GRADE = ("colorbalance=rs=-0.05:gs=0.0:bs=0.07:rm=0.02:bm=-0.02:rh=0.07:gh=
               "eq=contrast=1.14:saturation=1.08:brightness=-0.035:gamma=0.96,"
               "curves=all='0/0.03 0.25/0.21 0.5/0.5 0.75/0.79 1/0.97',"
               "vignette=angle=PI/4.6:mode=forward,unsharp=5:5:0.55:5:5:0.0,noise=alls=4:allf=t")
+TARGET_MIN, TARGET_MAX = 20, 30   # Reel length target in seconds (about 60-85 words of voiceover over 4-5 scenes)
 CAP_Y = 1395                      # caption centre (kept above Instagram's bottom UI zone)
 
 
@@ -95,7 +96,7 @@ def openai_tts(text, voice, speed=1.06):
     raise RuntimeError(f"OpenAI TTS failed: {last}")
 
 
-def tts(text, ref, energy, engine="chatterbox", voice="onyx"):
+def tts(text, ref, energy, engine="chatterbox", voice="onyx", speed=1.06):
     global _tts, _voice_used
     if MOCK:
         dur = max(1.2, len(text.split()) / 2.9)
@@ -103,7 +104,7 @@ def tts(text, ref, energy, engine="chatterbox", voice="onyx"):
         return (0.05 * np.sin(2 * np.pi * 180 * t)).astype(np.float32)
     if engine == "openai" and os.environ.get("OPENAI_API_KEY"):
         try:
-            audio = openai_tts(text, voice)
+            audio = openai_tts(text, voice, speed)
             _voice_used = f"openai:{OPENAI_MODEL}:{voice}"
             return _trim_norm(audio)
         except Exception as e:  # noqa
@@ -510,12 +511,20 @@ def main(spec_path, out_path):
     engine = "chatterbox" if (str(spec.get("voice", "")).lower() == "chatterbox" or not os.environ.get("OPENAI_API_KEY")) else "openai"
     oa_voice = spec.get("openai_voice") or "onyx"
     log(f"voice engine: {engine}" + (f" ({oa_voice})" if engine == "openai" else ""))
+    # length target 20-30 s: ~3.3 spoken words/s at speed 1.06 plus ~0.3 s padding per scene.
+    # If the script would run past 30 s, speak a little faster (OpenAI voice, max 1.2x) instead of cutting words.
+    words = sum(len(sc["vo"].split()) for sc in scenes)
+    est = words / 3.3 + 0.3 * len(scenes)
+    speed = 1.06 if est <= TARGET_MAX else round(min(1.2, 1.06 * (est - 0.3 * len(scenes)) / (TARGET_MAX - 0.3 * len(scenes))), 3)
+    log(f"script: {words} words, ~{est:.0f}s estimated (target {TARGET_MIN}-{TARGET_MAX}s), voice speed {speed}")
+    if est < TARGET_MIN:
+        log(f"warning: script is short for a {TARGET_MIN}-{TARGET_MAX}s Reel; aim for about 60-85 words")
     tmp = tempfile.mkdtemp(prefix="reel_")
 
     # 1 · voice + word timing → timeline
     t, track, timeline = 0.0, [], []
     for sc in scenes:
-        audio = tts(sc["vo"], ref, energy, engine, oa_voice)
+        audio = tts(sc["vo"], ref, energy, engine, oa_voice, speed)
         words = word_times(audio, sc["vo"], tmp)
         dur = LEAD + len(audio) / SR + TAIL
         track += [np.zeros(int(LEAD * SR), np.float32), audio, np.zeros(int(TAIL * SR), np.float32)]
