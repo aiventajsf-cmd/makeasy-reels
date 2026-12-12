@@ -506,7 +506,8 @@ def main(spec_path, out_path):
     scenes = spec["scenes"]
     ref = os.path.join(HERE, spec.get("voice_ref") or "assets/voice_ref.wav")
     energy = float(spec.get("energy", 0.75))
-    engine = (spec.get("voice") or ("openai" if os.environ.get("OPENAI_API_KEY") else "chatterbox")).lower()
+    # OpenAI whenever the key is set, unless the spec asks for "chatterbox" (older specs may carry other voice names)
+    engine = "chatterbox" if (str(spec.get("voice", "")).lower() == "chatterbox" or not os.environ.get("OPENAI_API_KEY")) else "openai"
     oa_voice = spec.get("openai_voice") or "onyx"
     log(f"voice engine: {engine}" + (f" ({oa_voice})" if engine == "openai" else ""))
     tmp = tempfile.mkdtemp(prefix="reel_")
