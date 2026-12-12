@@ -100,7 +100,9 @@ jobs:
           set -e
           git config user.name "Makeasy Spark"
           git config user.email "actions@users.noreply.github.com"
-          mkdir -p /tmp/pub && cp "out/$RUN_ID.mp4" "out/$RUN_ID.mp4.json" /tmp/pub/
+          # poster frame for the approval email (title is fully on screen by ~1.2 s)
+          ffmpeg -loglevel error -y -ss 1.2 -i "out/$RUN_ID.mp4" -frames:v 1 -vf scale=540:-2 -q:v 3 "out/$RUN_ID.jpg" || true
+          mkdir -p /tmp/pub && cp "out/$RUN_ID.mp4" "out/$RUN_ID.mp4.json" /tmp/pub/ && { cp "out/$RUN_ID.jpg" /tmp/pub/ 2>/dev/null || true; }
           if git ls-remote --exit-code --heads origin videos > /dev/null; then
             git fetch -q --depth 1 origin videos && git checkout -q -B videos FETCH_HEAD
           else
